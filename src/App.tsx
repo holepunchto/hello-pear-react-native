@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { LinearGradient } from 'expo-linear-gradient'
-import { reloadAppAsync } from 'expo-modules-core'
+import { reloadAppAsync, requireOptionalNativeModule } from 'expo-modules-core'
 import { StatusBar } from 'expo-status-bar'
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native'
 import PearRuntime from 'pear-mobile'
@@ -21,6 +21,22 @@ export default function App() {
   const shouldReload = useRef(false)
 
   useEffect(() => {
+    const reload = (reason: string) =>
+      reloadAppAsync(reason).catch((err) => {
+        console.error(err)
+        setError('Restart the app to continue.')
+        setStatus('failed')
+      })
+
+    try {
+      requireOptionalNativeModule<{ confirm(version: string): void }>('PearOtaBoot')?.confirm(
+        version
+      )
+    } catch {
+      reload('Pear bundle confirmation failed')
+      return
+    }
+
     const IPC = PearRuntime.run('/worker.bundle', bundle, [
       (!__DEV__).toString(),
       version,
@@ -58,10 +74,7 @@ export default function App() {
 
       if (parsed === 'pear:updateApplied') {
         if (shouldReload.current) {
-          reloadAppAsync('Pear update applied').catch((err) => {
-            setError(`Reload failed: ${err instanceof Error ? err.message : String(err)}`)
-            setStatus('failed')
-          })
+          reload('Pear update applied')
           return
         }
 
