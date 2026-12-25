@@ -9,7 +9,7 @@ through the App Store and Play Store, so this template carries a second version 
 
 Stack: Expo SDK 55 (React Native 0.83, React 19, TypeScript), `react-native-bare-kit`
 (Bare worklet), `pear-mobile` (dual export: RN side starts the worklet, Bare side owns
-the updater), `pear-runtime-react-native` (Expo config plugin + Metro config only),
+the updater), `pear-runtime-react-native` (Expo config plugin and native boot guard),
 `hello-pear-worker` (the worker body), `framed-stream` + `b4a` for IPC, prettier +
 lunte. CI lints and runs `npm test` (format check + lint) on pushes to `main` and PRs
 targeting `main`; there are no unit tests. [README](README.md) is the human
@@ -30,12 +30,11 @@ JavaScript cannot override that choice.
 
 ```sh
 npm install
-npm run link                 # REQUIRED after install — links native worker addons
-npm run bundle:bare          # REQUIRED before any run — builds src/worker.bundle.js
+npm run prepare              # link native worker addons and bundle the worker
 npm run ios                  # expo run:ios
 npm run android              # expo run:android
-npm run production:ios       # expo run:ios --configuration Release
-npm run production:android   # expo run:android --variant release
+npm run ios:release          # expo run:ios --configuration Release
+npm run android:release      # expo run:android --variant release
 npm run prebuild             # expo prebuild — regenerates ios/ and android/
 npm run bundle:react-native  # RN bundles → out/<platform>/HelloPear/
 npm run build                # pear-build → dist/ (includes pear.json)
@@ -45,17 +44,10 @@ npm run format               # prettier . --write
 npm test                     # prettier . --check && lunte   (= CI)
 ```
 
-`src/worker.bundle.js` is a gitignored build artifact that `src/App.tsx` imports
-directly. Nothing rebuilds it automatically: **after any change to `workers/main.js` or
-to a package the worker pulls in, re-run `npm run bundle:bare`** or the app keeps
-running the previous worker. A stale bundle fails silently — the app boots and the UI
-looks normal.
-
-BareKit 0.16 includes the native runtime but requires explicit addon linking.
-`npm run link` runs `link:ios` and `link:android`, writing addons into BareKit's
-directories under `node_modules`. Run it manually after dependency installation or
-reinstallation and after changing native worker dependencies, then rebuild the
-native app. Rebuild `src/worker.bundle.js` as well when worker dependencies change.
+`npm run ios`, `npm run android` and `npm run prebuild` run `prepare` even when npm
+skips install scripts. It links the BareKit addons and builds `src/worker.bundle.js`.
+`npm run update` bundles the worker and skips the native prebuild hook. Changing
+native worker dependencies still requires a new native build.
 
 The committed `package.json#upgrade` is the placeholder `pear://<YOUR_KEY_HERE>`, and
 it does not survive a boot: `PearRuntimeUpdater`'s constructor calls
@@ -65,14 +57,10 @@ worklet at startup **even in development, where this template disables updates**
 learns the worker died — the UI renders `v<version>` and simply nothing else ever
 arrives. A working dev run needs a real link from `pear touch` in `package.json`.
 
-**`npm install` does not currently work from a clean state.** `hello-pear-worker`,
-`pear-mobile` and `pear-runtime-react-native` resolve from
-`file:../<repo>/<name>-<version>.tgz` build outputs of sibling repos, and
-`hello-pear-worker-1.0.0.tgz` does not exist even locally — the install ends in
-`ENOENT`. Both CI jobs install before they lint, so CI is red on every push until these
-become published semver ranges. An existing `node_modules/` keeps working: **do not
-delete it**, and do not run anything that reinstalls, without first restoring the
-tarballs or replacing the specs.
+`pear-mobile` and `pear-runtime-react-native` use commit-pinned GitHub archives
+so a clean build includes the boot guard without local sibling repositories.
+On older branches with `file:` dependencies, keep the existing `node_modules/`
+until the local tarballs are available or the dependency specs have been replaced.
 
 ## Contracts: editing one side breaks the other, often silently
 
@@ -132,7 +120,7 @@ conflict instead of working around it. Exceptions are expected to be rare.
   own change
 - ✅ **Always:** re-run `npm run bundle:bare` after touching the worker or its
   dependencies, and check runtime changes in a **release** build
-  (`npm run production:ios` / `production:android`). Development uses Metro and never
+  (`npm run ios:release` / `android:release`). Development uses Metro and never
   exercises native OTA bundle selection, so `npm run ios` passing proves nothing about
   updates. Work is done when `npm test` passes and, for worker or update changes, a
   release build boots

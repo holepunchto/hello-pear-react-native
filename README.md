@@ -135,7 +135,7 @@ Committing a real development link is safe — the link only selects which drive
 npm run bundle:bare
 ```
 
-Packs the worker for the BareKit runtime with [bare-pack][bare-pack], targeting iOS arm64, the iOS arm64 and x64 simulators, and Android arm64. The output, `src/worker.bundle.js`, is gitignored and is imported directly by `src/App.tsx`. Rerun it after every change to `workers/main.js` or to a package the worker imports: nothing rebuilds it automatically, and a stale bundle fails silently because the app still boots and the UI still looks normal.
+Packs the worker for the BareKit runtime with [bare-pack][bare-pack], targeting iOS arm64, the iOS arm64 and x64 simulators, and Android arm64. The output, `src/worker.bundle.js`, is gitignored and is imported directly by `src/App.tsx`. The native run scripts, `npm run prebuild` and `npm run update` rebuild the worker automatically.
 
 ### Run <a name="run"></a>
 
@@ -147,8 +147,8 @@ npm run android   # expo run:android
 Development builds always load JavaScript from Metro, so OTA bundle selection is never exercised. Use the release variants to test updates:
 
 ```sh
-npm run production:ios
-npm run production:android
+npm run ios:release
+npm run android:release
 ```
 
 ## Architecture <a name="architecture"></a>
@@ -393,28 +393,23 @@ As on desktop the rc line's `upgrade` points at the production multisig link, so
 
 ## Store Submissions <a name="store-submissions"></a>
 
-Register the app in App Store Connect or Play Console, replace the corresponding `expo.ios.bundleIdentifier` or `expo.android.package` in `app.json`, and set a numeric `major.minor.patch` version in `package.json`. Configure the [release environment and signing credentials](https://github.com/geordangesink/hello-pear-ci-build/blob/main/RELEASING.md) in this repository.
-
-In **Actions → Build → Run workflow**, select platforms with `build_ios` and `build_android`. Enable `sign` to download signed builds or `publish` to build, sign and submit to TestFlight and Google Play internal testing. To submit a previously signed build, enable `publish` and enter its numeric run ID in `build_run_id`. Store submissions are opt-in.
+This template carries no store configuration beyond `app.json` (`ios.bundleIdentifier`, `android.package`, icons and splash); signing, provisioning profiles and store metadata are project-specific, and no EAS or CI release workflow is set up here. Build from the generated `ios/` and `android/` projects with the usual platform tooling.
 
 Store review can take days, and a payload staged during that window must not require the unreleased native build — see [Native release](#native-release).
 
 ## CI <a name="ci"></a>
 
-Open **Actions → Build → Run workflow** in this repository. [`hello-pear-ci-build`](https://github.com/geordangesink/hello-pear-ci-build) builds the selected commit. Download the artifacts from the same run.
-
-Set `upgrade-key` to the public link from `pear touch`. Leave it blank to use `upgrade` or `upgrade.dev` from `package.json`.
-
-Each fresh build uploads the OTA deployment archive in `<repository-name>-stage` and the source commit, version and update link in `<repository-name>-source-metadata`. Enable `native` to also build an unsigned iOS device archive and Android arm64 APK and AAB with the same link. See [Store Submissions](#store-submissions) for signing and test tracks.
-
-This app's `.github/workflows/ci.yaml` runs lint and tests on pushes to `main` and pull requests targeting `main`.
+`.github/workflows/ci.yaml` runs `npm run lint` on Ubuntu and `npm test` on a Bare base image for pushes to `main` and pull requests targeting `main`. It does not build the app, run prebuild, or exercise the worker bundle, and there are no unit tests.
 
 `.github/workflows/publish.yml` publishes to npm on any `v*` tag — the tag shape `npm version` creates. This package is `private: true`, so such a tag produces a failing release job rather than a publish.
 
+Signed native builds are not configured here; [hello-pear-electron: CI Configuration][electron-ci] covers the desktop equivalent.
+
 ## Scripts <a name="scripts"></a>
 
-- `npm run ios` / `npm run android` - validate `package.json` `upgrade`, then `expo run:ios` / `expo run:android`
-- `npm run production:ios` / `npm run production:android` - the same in release mode
+- `npm run prepare` - link the native addons and bundle the worker
+- `npm run ios` / `npm run android` - run `prepare`, validate `package.json` `upgrade`, then `expo run:ios` / `expo run:android`
+- `npm run ios:release` / `npm run android:release` - the same in release mode
 - `npm run check:upgrade` - run the `upgrade` link check on its own ([pear-link][pear-link])
 - `npm run prebuild` - `npx expo prebuild`; regenerates `ios/` and `android/` and applies the config plugin
 - `npm run link` - run `link:ios` and `link:android` to link native worker addons before rebuilding the app
@@ -422,7 +417,7 @@ This app's `.github/workflows/ci.yaml` runs lint and tests on pushes to `main` a
 - `npm run bundle:bare` - pack the Bare worker into `src/worker.bundle.js` with [bare-pack][bare-pack]
 - `npm run bundle:react-native` - write the iOS and Android JavaScript bundles to `out/`
 - `npm run build` - assemble `dist/` with [pear-build][pear-build], including `package.json`, `pear.json`, and the per-host OTA payloads
-- `npm run update` - `bundle:bare`, `bundle:react-native` and `build` in sequence
+- `npm run update` - bundle the worker and app, then assemble `dist/` without running Expo prebuild
 - `npm run lint` - `lunte`; does not check formatting
 - `npm run format` - `prettier . --write`; does not fix lint issues
 - `npm test` - `prettier . --check && lunte`
@@ -492,3 +487,4 @@ Apache-2.0
 [pear-release-line-builds]: https://docs.pears.com/how-to/operate-an-app/manual-deployment/deployment/#release-lines-and-multiple-stage-drives
 [pear-release-troubleshooting]: https://docs.pears.com/how-to/operate-an-app/manual-deployment/troubleshoot-desktop-releases/
 [pear-seeded-after-open]: https://docs.pears.com/how-to/operate-an-app/manual-deployment/troubleshoot-desktop-releases/#seeder-came-online-after-the-client
+[electron-ci]: https://github.com/holepunchto/hello-pear-electron#ci-configuration

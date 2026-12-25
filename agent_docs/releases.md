@@ -54,20 +54,13 @@ the rules for keeping them ordered are in [README](../README.md#version-manageme
   JavaScript, a `pear.json` minimum-version bump. See
   [`updates.md`](updates.md) for why that gate does not currently fire.
 - `ios/`, `android/`, and `modules/pear-runtime-reload/` are gitignored and regenerated
-  by `expo prebuild`. The config plugin's patches share the `OTA v4` marker, so
+  by `expo prebuild`. The config plugin's patches share the `OTA v5` marker, so
   re-running prebuild is idempotent,
   but a **stale** generated folder from an older plugin version keeps its old native boot
   code until it is regenerated. When update behavior looks wrong on device, confirm the
   native side is current before debugging JavaScript.
-- The manual `build.yaml` calls `hello-pear-ci-build` for the OTA archive at the
-  selected commit. Enable `native` to build unsigned iOS and Android releases.
-  The `upgrade-key` input overrides the link in `package.json`.
-  `sign` builds signed distribution artifacts. `publish` submits
-  signed builds to TestFlight and Play internal testing, optionally reusing
-  `build_run_id`. The app's `release` environment supplies credentials for
-  these jobs. Neither option stages a Pear update or releases to production.
-- `ci.yaml` runs `npm run lint` and `npm test` on Ubuntu.
-  `npm test` is `prettier . --check && lunte`, and there are no unit tests.
+- `.github/workflows/ci.yaml` runs lint and tests. The shared Build Mobile workflow
+  in `holepunchto/hello-pear-ci-build` accepts this repository and a source ref directly.
   Prettier picks up `.gitignore` by default, which is why the 2 MB generated
   `src/worker.bundle.js` is not format-checked.
 - `.github/workflows/publish.yml` publishes to npm on any `v*` tag — the tag shape
