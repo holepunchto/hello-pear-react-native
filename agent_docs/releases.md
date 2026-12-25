@@ -54,7 +54,7 @@ the rules for keeping them ordered are in [README](../README.md#version-manageme
   JavaScript, a `pear.json` minimum-version bump. See
   [`updates.md`](updates.md) for why that gate does not currently fire.
 - `ios/`, `android/`, and `modules/pear-runtime-reload/` are gitignored and regenerated
-  by `expo prebuild`. The config plugin's patches share the `OTA v4` marker, so
+  by `expo prebuild`. The config plugin's patches share the `OTA v5` marker, so
   re-running prebuild is idempotent,
   but a **stale** generated folder from an older plugin version keeps its old native boot
   code until it is regenerated. When update behavior looks wrong on device, confirm the
