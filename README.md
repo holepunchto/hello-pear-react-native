@@ -33,6 +33,7 @@ This boilerplate is MVP and Experimental.
   - [Set an upgrade link](#set-a-development-upgrade-link)
   - [Bundle the worker](#bundle-the-worker)
   - [Run](#run)
+- [Builds and signing](#builds-and-signing)
 - [Architecture](#architecture)
   - [Updates](#updates)
   - [Storage](#storage)
@@ -45,7 +46,7 @@ This boilerplate is MVP and Experimental.
   - [Build the OTA payload](#payload)
   - [Release lines on mobile](#mobile-release-lines)
 - [Store Submissions](#store-submissions)
-- [CI](#ci)
+- [Repository checks](#ci)
 - [Scripts](#scripts)
 - [Troubleshooting](#troubleshooting)
 
@@ -150,6 +151,17 @@ Development builds always load JavaScript from Metro, so OTA bundle selection is
 npm run production:ios
 npm run production:android
 ```
+
+## Builds and signing <a name="builds-and-signing"></a>
+
+1. Fork [`hello-pear-ci-build`](https://github.com/holepunchto/hello-pear-ci-build) and enable GitHub Actions in your fork. For private source, use a [private copy of the builder](https://github.com/holepunchto/hello-pear-ci-build#private-electron-and-mobile-repositories) instead.
+2. For signing or publishing, follow the [mobile release guide](https://github.com/holepunchto/hello-pear-ci-build/blob/main/RELEASING.md#release-credentials) to add the required secrets to the protected `release` environment in your builder.
+3. In your fork, open **Actions → Build Mobile → Run workflow**.
+4. Set `repository` to your app’s `owner/repo` (for example, `holepunchto/hello-pear-react-native`) and `ref` to the branch, tag or commit to build. If `package.json` still has the placeholder, enter the public link from `pear touch` in `upgrade-key`.
+
+The default build produces the [OTA payload](#payload). Download `<repo>-stage` from **Artifacts** and extract `mobile-stage.tar.gz` before staging.
+
+For native builds, select `native` for unsigned packages, `sign` for signed packages or `publish` for TestFlight and Google Play internal testing.
 
 ## Architecture <a name="architecture"></a>
 
@@ -393,17 +405,15 @@ As on desktop the rc line's `upgrade` points at the production multisig link, so
 
 ## Store Submissions <a name="store-submissions"></a>
 
-This template carries no store configuration beyond `app.json` (`ios.bundleIdentifier`, `android.package`, icons and splash); signing, provisioning profiles and store metadata are project-specific, and no EAS or CI release workflow is set up here. Build from the generated `ios/` and `android/` projects with the usual platform tooling.
+For [signed builds](#builds-and-signing), replace the placeholder application IDs in `app.json` and set `version` in `package.json` to `major.minor.patch`. You can also build locally from the generated `ios/` and `android/` projects.
 
 Store review can take days, and a payload staged during that window must not require the unreleased native build — see [Native release](#native-release).
 
-## CI <a name="ci"></a>
+## Repository checks <a name="ci"></a>
 
 `.github/workflows/ci.yaml` runs `npm run lint` on Ubuntu and `npm test` on a Bare base image for pushes to `main` and pull requests targeting `main`. It does not build the app, run prebuild, or exercise the worker bundle, and there are no unit tests.
 
 `.github/workflows/publish.yml` publishes to npm on any `v*` tag — the tag shape `npm version` creates. This package is `private: true`, so such a tag produces a failing release job rather than a publish.
-
-Signed native builds are not configured here; [hello-pear-electron: CI Configuration][electron-ci] covers the desktop equivalent.
 
 ## Scripts <a name="scripts"></a>
 
@@ -486,4 +496,3 @@ Apache-2.0
 [pear-release-line-builds]: https://docs.pears.com/how-to/operate-an-app/manual-deployment/deployment/#release-lines-and-multiple-stage-drives
 [pear-release-troubleshooting]: https://docs.pears.com/how-to/operate-an-app/manual-deployment/troubleshoot-desktop-releases/
 [pear-seeded-after-open]: https://docs.pears.com/how-to/operate-an-app/manual-deployment/troubleshoot-desktop-releases/#seeder-came-online-after-the-client
-[electron-ci]: https://github.com/holepunchto/hello-pear-electron#ci-configuration
