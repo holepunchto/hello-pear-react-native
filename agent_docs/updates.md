@@ -26,11 +26,11 @@ step is the one that decides what runs, and it is not JavaScript.
 
 ## The minver gate — one real break, one already fixed
 
-This is the mobile-only gate that stops an OTA needing new native code from landing on
+This is the gate that stops an OTA needing new native code from landing on
 a client that lacks it. As written today it still never reaches the UI:
 
-1. **Casing: currently correct, historically wrong.** `pear-mobile`'s `_skipUpdate()`
-   reads `JSON.parse(buffer).updates?.minver` from the drive's `/pear.json` —
+1. **Casing: currently correct, historically wrong.** `pear-runtime-updater`'s `_readMinver()`
+   reads `JSON.parse(config).updates?.minver` from the drive's `/pear.json` —
    **lowercase** — and `pear.json` is now lowercase to match. Do not "normalize" it to
    `minVer`; that spelling silently disables the gate, because JSON keys are
    case-sensitive and the lookup then yields `undefined`. A dirty tree's `dist/pear.json`
@@ -43,7 +43,7 @@ a client that lacks it. As written today it still never reaches the UI:
    frame is therefore never written, and `App.tsx`'s "Update available on the App
    Store" state is unreachable.
 
-Note also that `_skipUpdate` reads `pear.json` from the **drive head** while comparing
+Note also that `_readMinver` reads `pear.json` from the **drive head** while comparing
 against the **running** app's version, which is the intended semantics: "this payload
 needs at least native version X."
 

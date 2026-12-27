@@ -7,7 +7,7 @@ here replaces the **JavaScript bundle** the app boots from — native code still
 through the App Store and Play Store, so this template carries a second version gate
 (`pear.json` `updates.minver`) that the desktop templates do not need.
 
-Stack: Expo SDK 55 (React Native 0.83, React 19, TypeScript), `react-native-bare-kit`
+Stack: Expo SDK 58 (React Native 0.88, React 19, TypeScript), `react-native-bare-kit`
 (Bare worklet), `pear-mobile` (dual export: RN side starts the worklet, Bare side owns
 the updater), `pear-runtime-react-native` (Expo config plugin + Metro config only),
 `hello-pear-worker` (the worker body), `framed-stream` + `b4a` for IPC, prettier +
@@ -102,7 +102,7 @@ tarballs or replacing the specs.
   file: the per-host app directory holds only `app.bundle`, and the manifest is copied
   onto the device at update time. Native boot needs both files and silently falls back
   to the shipped bundle if either is missing
-- `pear.json` `updates.minver` ↔ `pear-mobile`'s `_skipUpdate()`, which reads it from
+- `pear.json` `updates.minver` ↔ `pear-runtime-updater`'s `_readMinver()`, which reads it from
   the drive root and skips the OTA when the running version is lower. The key is
   lowercase `minver` in the code; see `agent_docs/updates.md` before touching it
 - App identity is one chain: `package.json#productName` (`HelloPear`) ↔ the

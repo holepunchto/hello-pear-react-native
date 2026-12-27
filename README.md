@@ -10,7 +10,7 @@ End-to-end boilerplate for embedding [pear-mobile][pear-mobile] into [React Nati
 - Staged deployment pipeline with multisig production releases
 - Native/OTA compatibility gating with `minver`
 
-Built with [Expo][expo] SDK v55.
+Built with [Expo][expo] SDK v58.
 
 This is the mobile counterpart to [hello-pear-electron][hello-pear-electron]. The shared deployment flow lives in the [Pear docs][pear-deployments]. What differs on mobile:
 
@@ -60,13 +60,13 @@ Pear has official templates for desktop, terminal, short-lived CLI, and mobile a
 
 ## Requirements <a name="requirements"></a>
 
-- `npm` via [Node.js][nodejs] — `node --version` >= 20.19.4 (enforced by React Native 0.83 [more info](https://docs.expo.dev/versions/latest/#each-expo-sdk-version-depends-on-a-react-native-version))
+- `npm` via [Node.js][nodejs] — `node --version` ^22.13.0, ^24.3.0 or >= 26 (enforced by React Native 0.88 [more info](https://docs.expo.dev/versions/latest/#each-expo-sdk-version-depends-on-a-react-native-version))
 - [`pear`][pear-docs] — `npx pear`, required for the deployment flow
 
 #### For iOS <a name="requirements-ios"></a>
 
-- `xcodebuild -version` >= 26.2 — Expo SDK 55 builds against a current Xcode. React Native's own hard floor is 16.1 (below it the build raises `Please upgrade XCode`), but that is not sufficient for this SDK
-- iOS version >= 15.1 — React Native's minimum deployment target
+- `xcodebuild -version` >= 26.4 — the minimum for Expo SDK 58. React Native's own hard floor is 16.1 (below it the build raises `Please upgrade XCode`), but that is not sufficient for this SDK
+- iOS version >= 16.4 — Expo SDK 58's minimum deployment target
 
 #### For Android <a name="requirements-android"></a>
 
@@ -277,7 +277,7 @@ Example: native `1.0.0` can receive OTA `1.0.1`, then OTA `1.1.0`. The next nati
 
 ### How `minver` is enforced <a name="minver"></a>
 
-`pear-mobile` gives the updater a `skipUpdate` hook that reads `/pear.json` from the drive before taking an update:
+The updater reads `/pear.json` from the drive before taking an update:
 
 - running native version **>=** `minver` — the update proceeds.
 - running native version **<** `minver` — nothing is downloaded and `minver-required` is emitted with `{ minver, version }`.
