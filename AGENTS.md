@@ -15,16 +15,11 @@ lunte. CI lints and runs `npm test` (format check + lint) on pushes to `main` an
 targeting `main`; there are no unit tests. [README](README.md) is the human
 build/deployment manual.
 
-Key fact: **the updater never runs in React Native, and applying an update is not what
-makes it take effect.** `src/App.tsx` only starts a Bare worklet and exchanges UTF-8
-frames with it — Corestore, Hyperswarm and the updater all live inside the worklet.
-Applying an update writes `app.bundle` + `package.json` into
-`<persistent>/pear-runtime/ota/`; which bundle actually boots is decided by **native
-code the Expo config plugin patched into `AppDelegate.swift` and `MainApplication.kt`**,
-which compares the OTA manifest version against the installed native version at launch
-and on reload. Android's reload hook lives in the generated `modules/pear-runtime-reload/`
-Expo module.
-JavaScript cannot override that choice.
+The Bare worklet runs Corestore, Hyperswarm and the updater. Applying an update
+puts `app.bundle` and `package.json` in `<persistent>/pear-runtime/ota/`. Native code
+chooses the bundle on release launches and reloads. In `src/App.tsx`, keep
+`PearOtaBoot.confirm(version)` before worker startup in every OTA. A failed
+confirmation must prompt a full app restart. See [boot recovery](agent_docs/updates.md#native-boot-selection).
 
 ## Commands
 
@@ -37,7 +32,7 @@ npm run ios:release          # expo run:ios --configuration Release
 npm run android:release      # expo run:android --variant release
 npm run prebuild             # expo prebuild — regenerates ios/ and android/
 npm run bundle:react-native  # RN bundles → out/<platform>/HelloPear/
-npm run build                # pear-build → dist/ (includes pear.json)
+npm run build                # npm normally runs prebuild first, then pear-build → dist/
 npm run update               # bundle:bare && bundle:react-native && build
 npm run lint                 # lunte
 npm run format               # prettier . --write
@@ -65,19 +60,18 @@ until the local tarballs are available or the dependency specs have been replace
 ## Contracts: editing one side breaks the other, often silently
 
 - Worker argv is positional across a package boundary: `src/App.tsx` passes
-  `[updates, version, upgrade, appName]` to `PearRuntime.run()` ↔ `hello-pear-worker`
+  `[updates, version, upgrade, appName]` to `PearRuntime.run()` ↔ `workers/main.js`
   reads them through `argv = (i) => Bare.argv[i + (isBareKit ? 0 : 2)]` as
   `updates, version, upgrade, name, dir, app`. Mobile supplies only the first four; the
   offset is `0` under BareKit and `2` on desktop, because a worklet's argv has no
-  executable path or entry path. Adding an argument means editing both repos
+  executable path or entry path. Keep the sender and worker in sync
 - Updates flag polarity: `App.tsx` sends `(!__DEV__).toString()` ↔ the worker computes
   `updates: argv(0) !== 'false'`. Development sends the string `'false'` and disables
   updates; release sends `'true'`. The value is a **string**, and any string other than
   `'false'` enables updates
-- Pipe frames are plain UTF-8 strings compared by exact equality, framed by
-  `FramedStream` on both ends. Worker → app: `Hello from worker`, `updating`, `updated`,
-  `minver-required`, `pear:updateApplied`. App → worker: `pear:applyUpdate`. An unknown
-  frame is `console.log`ged by the worker and silently ignored by the app
+- `FramedStream` carries UTF-8 strings. The app sends `pear:applyUpdate` and handles
+  `updating`, `updated`, `minver-required`, `pear:updateApplied` and `pear:updateFailed <message>`.
+  See [worker IPC](agent_docs/architecture.md) for the other frames
 - One version drives everything: `package.json#version` → `app.config.js` → Expo →
   iOS `CFBundleShortVersionString` / Android `versionName` → the native boot comparison,
   and the same `package.json` is copied into `dist/` by `pear-build` as the OTA
@@ -85,14 +79,12 @@ until the local tarballs are available or the dependency specs have been replace
   file only via the `require` inside it) and exports `{ ...app.expo, version }`, so
   `package.json` always wins — a `version` in `app.json` is silently ignored. Deleting
   the require, the spread or the `version` key breaks the chain
-- `pear-build`'s drive-root `package.json` ↔ `pear-mobile._writeManifest()` ↔ the
-  `package.json` native boot reads beside `app.bundle`. The payload never carries that
-  file: the per-host app directory holds only `app.bundle`, and the manifest is copied
-  onto the device at update time. Native boot needs both files and silently falls back
-  to the shipped bundle if either is missing
-- `pear.json` `updates.minver` ↔ `pear-mobile`'s `_skipUpdate()`, which reads it from
-  the drive root and skips the OTA when the running version is lower. The key is
-  lowercase `minver` in the code; see `agent_docs/updates.md` before touching it
+- Native boot requires the drive-root `package.json` beside the matching `app.bundle`
+  on the device. Preserve both when changing the build or apply flow
+- `pear-runtime-updater` checks lowercase `updates.minver` in `pear.json` from the
+  payload's checkout against the running JavaScript version. Keep native releases
+  above all prior OTAs and set `minver` to the new native version. See
+  [OTA updates](agent_docs/updates.md)
 - App identity is one chain: `package.json#productName` (`HelloPear`) ↔ the
   `out/<platform>/HelloPear` output dirs in `bundle:react-native` ↔ the directory
   basename passed to each `pear-build --<host>` flag ↔ `by-arch/<host>/app/<name>/` in
@@ -105,7 +97,7 @@ until the local tarballs are available or the dependency specs have been replace
 - The Expo config plugin ↔ the generated `ios/` and `android/` folders, which are
   **gitignored**. The plugin patches native boot code during prebuild and is idempotent
   via a version marker, so native OTA behavior can only change by regenerating them
-- `metro.config.js` ↔ `pear-runtime-react-native/metro-config`; `src/types.d.ts`
+- `metro.config.js` merges React Native and Expo defaults. `src/types.d.ts`
   hand-declares `b4a` and `framed-stream`, which ship no types of their own
 
 ## Boundaries

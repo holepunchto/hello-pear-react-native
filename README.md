@@ -16,7 +16,7 @@ This is the mobile counterpart to [hello-pear-electron][hello-pear-electron]. Th
 
 - An OTA payload is a **JavaScript bundle per host**, not a set of native distributables — see [Build the OTA payload](#payload).
 - Store releases and OTA payloads share **one SemVer sequence**, gated by `pear.json` `updates.minver` — see [Version management](#version-management).
-- An update applies on relaunch through patched native boot code, not by restarting a runtime — see [OTA bundle loading](#ota-bundle-loading).
+- Native code tries an update on reload or launch and recovers from failed boots — see [OTA bundle loading](#ota-bundle-loading).
 
 ## MVP - EXPERIMENTAL
 
@@ -95,16 +95,15 @@ The shared deployment terms are defined in the [release pipeline glossary][pear-
 
 ## Development <a name="development"></a>
 
-Before running the app, link the native worker addons, set a valid `upgrade` link, and build the worker bundle.
+Install dependencies and set a valid `upgrade` link before running the app.
 
 ### Install <a name="install"></a>
 
 ```sh
 npm install
-npm run link
 ```
 
-`npm run link` uses [bare-link][bare-link] to link the worker's native addons into BareKit's iOS and Android addon directories under `node_modules`. Run it manually after installing or reinstalling dependencies, and after changing native worker dependencies. Then rebuild the native app. Linking native addons is separate from bundling the worker's JavaScript.
+The native run scripts and `npm run prebuild` run `prepare` even if npm skips install scripts. It links the worker's native addons with [bare-link][bare-link] and bundles the worker. Rebuild the native app whenever those addons change.
 
 ### Set an upgrade link <a name="set-a-development-upgrade-link"></a>
 
@@ -144,7 +143,7 @@ npm run ios       # expo run:ios
 npm run android   # expo run:android
 ```
 
-Development builds always load JavaScript from Metro, so OTA bundle selection is never exercised. Use the release variants to test updates:
+Development builds always load JavaScript from Metro, so OTA bundle selection is never exercised. If the native version or plugin changed, run `npm run prebuild` before testing the release variants.
 
 ```sh
 npm run ios:release
@@ -177,23 +176,13 @@ pear.updater.on('updated', () => {
 
 #### Disabling Updates <a name="disabling-updates"></a>
 
-Pass `--no-updates` flag to disable updates per application run.
-
-To disable updates as an application default, ensure that the package.json is spread into the options (`{...pkg, ...}`) and set the `updates` field to `false`:
-
-```json
-{
-  "version": "1.0.0",
-  "updates": false
-  ...
-}
-```
+`src/App.tsx` passes `(!__DEV__).toString()` as the first worker argument. Development builds disable updates. Pass `'false'` to disable them in a release build too.
 
 #### Applying <a name="ota-update-flow"></a>
 
-A running application will receive `updating` and `updated` events, which are sent to react-native via the framed `Bare.IPC` pipe. This example waits for the user to press **Apply update** rather than applying automatically, and calls `reloadAppAsync()` once the swap is done. This swaps the current saved OTA bundle path with a path to the updated bundle and then removes the old bundle from disk. So once the react-native rendere is restarted, the native code can start the bridge from the new bundle.
+The worker forwards `updating` and `updated` over `Bare.IPC`. When the user taps **Apply update**, the worker installs the bundle and replies with `pear:updateApplied` or `pear:updateFailed` and an error message. The app calls `reloadAppAsync()` only after a successful apply.
 
-The third event an application can receive is `minver-required`, forwarded the same way and used to prompt the user to update from the App Store or Play Store — see [How `minver` is enforced](#minver).
+If the update needs a newer native release, the worker forwards `minver-required` and the app directs the user to the store. See [How `minver` is enforced](#minver).
 
 ### Storage <a name="storage"></a>
 
@@ -202,19 +191,11 @@ Storage is provided by `pear-mobile` inside the worklet. The default directory i
 - iOS: the app's Application Support directory
 - Android: the app's `files` directory
 
-These are the same locations the patched native boot code reads the OTA bundle from, which is what makes the applied update visible to the next launch. Any custom directory must also be persistent.
-
-The worklet keeps `pear-runtime/corestore`, `pear-runtime/next/<length>.<fork>/` (the staged payload) and `pear-runtime/ota/` (the installed payload) under that directory.
+The worker and native loader must use the same `pear-runtime/` directory. The worker keeps its Corestore in `corestore/`, stages updates in `next/` and installs them in `ota/`. Native code tracks boot attempts in `boot.json` and keeps bundles in `boot-slots/`.
 
 ### Workers <a name="workers"></a>
 
-The worker body lives in the [hello-pear-worker][hello-pear-worker] package so that one implementation serves both this template and the desktop templates:
-
-```js
-require('hello-pear-worker')
-```
-
-That package's `imports` map resolves the specifier `pear-runtime` to `pear-mobile` on iOS, Android and simulators, and to the desktop `pear-runtime` elsewhere. To develop the worker in-project instead, copy `hello-pear-worker/index.js` into `workers/main.js`; it then resolves against this `package.json`, so any Node builtins it uses need an `imports` entry here.
+`workers/main.js` contains the worker from [hello-pear-worker][hello-pear-worker]. This project's `package.json` maps `pear-runtime` to `pear-mobile` when bundling for iOS or Android.
 
 The React Native side starts it with the static `PearRuntime.run()` from `pear-mobile` and gets back the worklet's IPC duplex:
 
@@ -251,9 +232,14 @@ const { getDefaultConfig: getExpoConfig } = require('expo/metro-config')
 module.exports = mergeConfig(getRNConfig(__dirname), getExpoConfig(__dirname))
 ```
 
-**What the plugin does** – during prebuild the config plugin patches the generated Swift `AppDelegate` and Kotlin `MainApplication`, guarded by a version marker so re-running prebuild is idempotent. Debug builds continue to use Metro. On a release launch, native code reads `pear-runtime/ota/app.bundle` and the adjacent `package.json` from the [storage directory](#storage).
+During prebuild the plugin patches `AppDelegate.swift` and `MainApplication.kt`. Debug builds use Metro. In release builds the native boot guard runs on launch and reload.
 
-The OTA bundle is selected only when both files exist and its manifest version is greater than the installed native version. An equal version never overrides the native bundle, so installing a newer store release naturally supersedes an older OTA.
+1. Native code tries an OTA with both `app.bundle` and `package.json` if its version is higher than the installed app and every previously tried OTA.
+2. When the root component mounts, `src/App.tsx` calls `PearOtaBoot.confirm(version)` with the running bundle's own version before starting the worker. Keep this call in every OTA. If confirmation throws, the app asks the user to fully close and reopen it.
+3. If the app exits before confirmation, iOS retries once on the next launch. Android allows one attempt with a UI. Reloading JavaScript in the same process does not consume another attempt.
+4. Once attempts run out, the next launch uses the last confirmed OTA if it is newer than the installed app, otherwise the shipped bundle. The worker skips the failed version and older releases. Publish a higher version to deliver a fix.
+
+The guard covers failures before confirmation. A crash after confirmation does not trigger fallback.
 
 `ios/` and `android/` are gitignored and regenerated by `expo prebuild`, so a folder left over from an older plugin version keeps its old boot code — regenerate before concluding that an update problem is in JavaScript.
 
@@ -277,12 +263,9 @@ Example: native `1.0.0` can receive OTA `1.0.1`, then OTA `1.1.0`. The next nati
 
 ### How `minver` is enforced <a name="minver"></a>
 
-`pear-mobile` gives the updater a `skipUpdate` hook that reads `/pear.json` from the drive before taking an update:
+`pear-runtime-updater` reads `updates.minver` from the same drive checkout as the payload. It compares that minimum with the **running JavaScript version** passed by `src/App.tsx`. This is why each native release must exceed every earlier OTA and set `minver` to the new native version.
 
-- running native version **>=** `minver` — the update proceeds.
-- running native version **<** `minver` — nothing is downloaded and `minver-required` is emitted with `{ minver, version }`.
-
-The gate travels inside the payload's own `pear.json`, so it applies from the moment that payload is staged and cannot be retro-fitted onto one already picked up.
+If the running version is lower, the updater skips the payload and emits `minver-required` with `{ minver, version }`. `pear-mobile` forwards the event to the worker.
 
 ### JavaScript-only OTA release <a name="js-only-release"></a>
 
@@ -299,7 +282,7 @@ For a release that changes native code, native dependencies, or the OTA/native c
 3. `npm run prebuild`, then build and publish the native release — generated `ios/` and `android/` keep the old version until they are regenerated.
 4. `npm run update`, then stage and seed.
 
-Step 4 does not have to wait for the store release: clients below `minver` skip the payload and are prompted to update from the store instead.
+Staging before the store release can direct users below `minver` to a store update that is still unavailable.
 
 ## Peer-to-Peer Deployments <a name="deployments"></a>
 
@@ -411,12 +394,12 @@ Signed native builds are not configured here; [hello-pear-electron: CI Configura
 - `npm run ios` / `npm run android` - run `prepare`, validate `package.json` `upgrade`, then `expo run:ios` / `expo run:android`
 - `npm run ios:release` / `npm run android:release` - the same in release mode
 - `npm run check:upgrade` - run the `upgrade` link check on its own ([pear-link][pear-link])
-- `npm run prebuild` - `npx expo prebuild`; regenerates `ios/` and `android/` and applies the config plugin
+- `npm run prebuild` - run `prepare`, then regenerate `ios/` and `android/` with the Expo config plugin
 - `npm run link` - run `link:ios` and `link:android` to link native worker addons before rebuilding the app
 - `npm run link:ios` / `npm run link:android` - link addons into BareKit's platform-specific directories under `node_modules`
 - `npm run bundle:bare` - pack the Bare worker into `src/worker.bundle.js` with [bare-pack][bare-pack]
 - `npm run bundle:react-native` - write the iOS and Android JavaScript bundles to `out/`
-- `npm run build` - assemble `dist/` with [pear-build][pear-build], including `package.json`, `pear.json`, and the per-host OTA payloads
+- `npm run build` - npm normally runs the `prebuild` hook first, then [pear-build][pear-build] assembles `dist/`
 - `npm run update` - bundle the worker and app, then assemble `dist/` without running Expo prebuild
 - `npm run lint` - `lunte`; does not check formatting
 - `npm run format` - `prettier . --write`; does not fix lint issues
@@ -428,7 +411,7 @@ Deployment-side problems — lost write access, unexpected `pear stage` size inc
 
 ### The app shows its version and nothing else <a name="app-shows-version-only"></a>
 
-The worklet died at boot. Check the system log — nothing surfaces in the Metro console. The usual cause is an invalid `upgrade` link in a build made outside `npm run ios` / `npm run android`, which skips the check.
+The app shows its version while idle. If an expected update never appears, check the system log for a worklet startup failure. Builds made outside `npm run ios` / `npm run android` can skip the `upgrade` link check.
 
 ### The app did not update <a name="app-did-not-update"></a>
 
@@ -437,15 +420,15 @@ The worklet died at boot. Check the system log — nothing surfaces in the Metro
 - Was `npm run bundle:bare` re-run after the worker changed?
 - Is this a debug build? Debug always loads from Metro.
 - Was the app opened before the seeder came online? Peer lookups repeat roughly every 15 minutes — see [Seeder came online after the client][pear-seeded-after-open].
-- On Android, was the app fully relaunched rather than reloaded? iOS re-reads the bundle URL on every reload; Android captures it when its `ReactHost` is first created.
+- Did the OTA fail before confirmation? Fully close and reopen the app to let the boot guard recover.
 
 ### The app says "Update available on the App Store / Play Store" <a name="minver-required"></a>
 
-The payload's `minver` is higher than the running native version, so it was skipped by design — see [How `minver` is enforced](#minver).
+The payload's `minver` is higher than the running JavaScript version, so it was skipped by design — see [How `minver` is enforced](#minver).
 
 ### An update downloaded but the app still runs the old bundle <a name="old-bundle-still-running"></a>
 
-Native boot selection rejected it. Both `app.bundle` and `package.json` must be present under `pear-runtime/ota/`, and `ios/`/`android/` must have been regenerated with the current plugin.
+Check that the native build includes the current plugin and the expected native version. In `pear-runtime/boot.json`, `tried` records the last attempt and `main` the last confirmed OTA. An empty `ota/` directory can be normal after a trial.
 
 ### The updater never sees a peer <a name="no-peers"></a>
 

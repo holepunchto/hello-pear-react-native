@@ -12,7 +12,7 @@ the rules for keeping them ordered are in [README](../README.md#version-manageme
 
 - `app.config.js` **fully replaces** `app.json` for Expo — `@expo/config` returns only
   the dynamic config when one exists, so `app.json` reaches Expo solely through the
-  `require('./app.json')` on line 5. The export is `{ ...app.expo, version }`, with
+  `require('./app.json')`. The export is `{ ...app.expo, version }`, with
   `version` spread last, so `package.json` always wins: a `version` added to `app.json`
   is silently **ignored**, not honoured. Verified by setting `app.json` to `9.9.9` and
   observing `npx expo config` still report `1.0.0`. The real hazard is deleting the
@@ -23,11 +23,10 @@ the rules for keeping them ordered are in [README](../README.md#version-manageme
   assets. React Native bundles are architecture-agnostic within a platform, which is why
   `npm run build` passes the same `out/ios/HelloPear` directory to `--ios-arm64`,
   `--ios-arm64-simulator` and `--ios-x64-simulator`.
-- Native releases need `npm run link` after dependency installation, reinstallation,
-  or native worker dependency changes. BareKit 0.16 includes the runtime, while
-  `bare-link` writes the worker addons into its platform directories under
-  `node_modules`. The native app must be rebuilt to include them; an OTA payload
-  cannot supply new native addons.
+- The native run scripts and `npm run prebuild` link the worker addons and
+  bundle the worker via `prepare`. Addon changes require a native rebuild.
+  Use `npm run update` for OTA payloads. It bundles JavaScript and skips the
+  automatic `prebuild` hook that a direct `npm run build` normally triggers.
 - `pear-build` copies each app directory selected by a `--<host>` flag: it
   mirrors `dirname(<path>)` with prefix `/<basename(<path>)>` into
   `<target>/by-arch/<host>/app/`, and copies `--package` to `<target>/package.json`.
@@ -42,17 +41,15 @@ the rules for keeping them ordered are in [README](../README.md#version-manageme
   itself — `pear-build` mirrors `out/<platform>/HelloPear`, never the project root — but
   `dist` is **also Expo's default `expo export --output-dir`**, which is why `.gitignore`
   lists it twice (lines 11 and 15). Never run `expo export` here without
-  `--output-dir`, and treat `dist/` as disposable: a stale one holds an old
-  `package.json` version and an old `pear.json` (the checked-out tree currently has one
-  with `minVer: 1.0.2` from before the key was corrected).
+  `--output-dir`, and treat `dist/` as disposable. Check the generated
+  `package.json` and `pear.json` before staging.
 - `pear.json` is copied into the drive verbatim. It currently carries only
   `updates.minver`; if a `multisig` block is added for production signing (as in
   hello-pear-electron), that block ships inside every OTA payload too.
 - Native code, native dependencies and the config plugin **cannot ship over OTA**. Any
   change to `ios/`, `android/`, `app.json`'s plugins, or a dependency with native code
-  requires a prebuild and a store release — and, if older clients must not take the new
-  JavaScript, a `pear.json` minimum-version bump. See
-  [`updates.md`](updates.md) for why that gate does not currently fire.
+  requires a prebuild and a store release. Set `updates.minver` to the new native
+  version as described in [OTA compatibility](updates.md#compatibility).
 - `ios/`, `android/`, and `modules/pear-runtime-reload/` are gitignored and regenerated
   by `expo prebuild`. The config plugin's patches share the `OTA v5` marker, so
   re-running prebuild is idempotent,

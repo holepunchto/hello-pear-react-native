@@ -5,11 +5,9 @@
 > code-verified facts — the code is the reference for everything else. Index:
 > [AGENTS.md](../AGENTS.md).
 
-Flow: stage a new build (as described in README) → the worklet's swarm replicates the
-drive → the updater mirrors the payload into `pear-runtime/next/` → pipe frames flip the
-UI → the user taps **Apply update** → the staged directory is swapped into
-`pear-runtime/ota/` → **native boot code picks the bundle on the next launch.** The last
-step is the one that decides what runs, and it is not JavaScript.
+The worker replicates the update drive and stages the payload under
+`pear-runtime/next/`. Tapping **Apply update** installs it under `pear-runtime/ota/`.
+Native code chooses what runs on the next reload or launch.
 
 ## Timing
 
@@ -19,82 +17,48 @@ step is the one that decides what runs, and it is not JavaScript.
   check. Checks are debounced. Pass `delay: 0` for tests.
 - Only a strictly-newer SemVer wins — `current.compare(remote) >= 0` returns early.
   **No downgrade path**; a rollback must be re-staged under a higher version.
-- When the drive version equals the running version, the updater eagerly downloads the
-  payload once (`_prefetchLatest`) so a later update applies faster. This is not a bug.
-- Events the template does not use: `update-scheduled`, `updating-progress`,
-  `updating-delta`, and `error` on the updater (the worker logs it to the system log).
+- When the drive version equals the running version, the updater can prefetch the
+  payload once to speed up a later update.
 
-## The minver gate — one real break, one already fixed
+## Compatibility
 
-This is the mobile-only gate that stops an OTA needing new native code from landing on
-a client that lacks it. As written today it still never reaches the UI:
+`pear-runtime-updater` reads lowercase `updates.minver` from `/pear.json` on the
+same checkout as the payload. The worker passes the **running JavaScript version**,
+which can exceed the installed native version. Each native release must exceed
+every earlier OTA and set `minver` to its own version. Leave it unchanged for
+JavaScript-only releases.
 
-1. **Casing: currently correct, historically wrong.** `pear-mobile`'s `_skipUpdate()`
-   reads `JSON.parse(buffer).updates?.minver` from the drive's `/pear.json` —
-   **lowercase** — and `pear.json` is now lowercase to match. Do not "normalize" it to
-   `minVer`; that spelling silently disables the gate, because JSON keys are
-   case-sensitive and the lookup then yields `undefined`. A dirty tree's `dist/pear.json`
-   may still read `minVer` — that is a stale build artifact, overwritten by
-   `npm run build`.
-2. The signal still cannot reach the UI: `pear-mobile` emits
-   `minver-required` on the `PearRuntime` instance, while `hello-pear-worker` listens
-   for `update-incompatible` — a name nothing in `pear-runtime`, `pear-mobile`,
-   `pear-runtime-updater` or `hello-pear-worker` ever emits. The `minver-required` pipe
-   frame is therefore never written, and `App.tsx`'s "Update available on the App
-   Store" state is unreachable.
-
-Note also that `_skipUpdate` reads `pear.json` from the **drive head** while comparing
-against the **running** app's version, which is the intended semantics: "this payload
-needs at least native version X."
+Below the minimum, the updater skips the payload. `pear-mobile` forwards
+`minver-required` to `workers/main.js`, which sends the matching frame to
+`App.tsx` to show the store prompt.
 
 ## Apply
 
-- `applyUpdate()` is a no-op unless the updater is `updated`, not already `applied`, and
-  `bundled`. It sets `applied = true` **before** the swap, so a failed apply cannot be
-  retried in-process.
-- The swap is `fsx.swap(<next>/by-arch/<host>/app/<name>, <persistent>/pear-runtime/ota)`
-  — a directory swap, not a file copy.
-- **The manifest is written on the device, not shipped.** `pear-build` copies
-  `--package` to the _drive root_; `dist/by-arch/<host>/app/HelloPear/` contains only
-  `app.bundle`. `pear-mobile` hooks the updater's `updated` event and copies the drive's
-  `/package.json` into the staged app directory, so the manifest travels with the bundle
-  into `pear-runtime/ota/`. Native boot requires **both** files, so a change to
-  `_writeManifest`, to the drive-root `package.json`, or to the staged directory layout
-  breaks OTA selection with no error anywhere.
-- **Race:** `_writeManifest()` is async and nobody awaits it, and the worker's
-  `pipe.write('updated')` runs immediately after it is kicked off. The UI can therefore
-  offer **Apply update** before the manifest has been written; applying in that window
-  produces an OTA directory whose `package.json` is missing, and native boot silently
-  falls back to the shipped bundle because its guard requires both files.
-- **A failed apply hangs the UI.** The worker has no try/catch around
-  `await pear.updater.applyUpdate()` and never sends a failure frame; `App.tsx` parses a
-  `pear:updateFailed` frame that nothing writes. Any throw leaves the button stuck on
-  "Updating..." forever. Real update UX needs a try/catch plus a failure reply in the
-  worker.
+- `pear-build` puts `package.json` at the drive root. The mobile install must pair
+  that checkout's manifest with `app.bundle` before swapping the staged directory
+  into `ota/`. Native boot requires both files.
+- The worker replies with `pear:updateApplied` on success. The app then calls
+  `reloadAppAsync()`. If applying throws, the worker sends
+  `pear:updateFailed <message>` and the UI shows the error without reloading.
 
-## Native boot selection — the part JavaScript cannot override
+## Native boot selection
 
-- The Expo config plugin patches `AppDelegate.swift` (`bundleURL()`) and
-  `MainApplication.kt` (`jsBundleFilePath = pearOtaBundle(applicationContext)`), guarded
-  by the shared `OTA v4` marker so re-running prebuild is idempotent.
-  **Debug builds always use Metro** — OTA selection cannot be exercised in development
-  at all.
-- Both platforms require `app.bundle` **and** `package.json` to exist in the OTA dir,
-  and take the OTA only when its manifest version is strictly greater than the installed
-  native version. Equal never wins, so shipping a store release at or above the last OTA
-  version naturally supersedes it.
-- The comparators implement **full SemVer precedence, including prerelease ordering**
-  (`1.0.0-alpha < 1.0.0`), and reject non-SemVer strings by returning "not newer".
-  Earlier template versions ignored prerelease; do not repeat that claim.
-- Paths line up because `bare-storage`'s `persistent()` returns exactly what the native
-  code reads: `NSApplicationSupportDirectory` on iOS and `/data/user/0/<pkg>/files`
-  (`context.filesDir`) on Android.
-- **Both platforms re-read the bundle on reload.** iOS calls the delegate's
-  `bundleURL` on every load. Android's generated local Expo module in
-  `modules/pear-runtime-reload` supplies a host handler that repeats the same version
-  check on every load. `reloadAppAsync()` therefore activates a freshly applied OTA
-  on both platforms without restarting the process. Changing this native behavior
-  requires prebuild and a new native binary.
+- Expo prebuild patches `AppDelegate.swift` and `MainApplication.kt` with the
+  `OTA v5` marker. Android's generated `modules/pear-runtime-reload/` hook repeats
+  selection on reload. Use a release build for tests. Debug builds use Metro.
+- Native code uses `pear-runtime/` under Application Support on iOS or
+  `context.filesDir` on Android. The worker must use the same location.
+- A new OTA must outrank the installed app, last confirmed version (`main`) and
+  last attempted version (`tried`) under SemVer. Native code records the trial
+  in `boot.json` before running JavaScript and keeps the bundle in
+  `boot-slots/<version>/`. An empty `ota/` after startup is normal.
+- Keep `PearOtaBoot.confirm(version)` in the root mount effect before worker
+  startup. Confirmation makes this version the fallback. If it throws, prompt
+  a full restart. A same-process reload can select the same trial again.
+- If the app exits before confirmation, iOS retries once. Android allows one
+  attempt with a UI. Once attempts run out, the next launch uses the last confirmed
+  OTA if newer than the installed app, otherwise the shipped bundle. After fallback,
+  `pear-mobile` skips versions at or below `tried`. Publish a higher version to recover.
 
 ## Seeding / replication
 
