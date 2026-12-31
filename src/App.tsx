@@ -21,19 +21,18 @@ export default function App() {
   const shouldReload = useRef(false)
 
   useEffect(() => {
-    const reload = (reason: string) =>
-      reloadAppAsync(reason).catch((err) => {
-        console.error(err)
-        setError('Restart the app to continue.')
-        setStatus('failed')
-      })
+    const promptRestart = (err: unknown) => {
+      console.error(err)
+      setError('Fully close and reopen the app to continue.')
+      setStatus('failed')
+    }
 
     try {
       requireOptionalNativeModule<{ confirm(version: string): void }>('PearOtaBoot')?.confirm(
         version
       )
-    } catch {
-      reload('Pear bundle confirmation failed')
+    } catch (err) {
+      promptRestart(err)
       return
     }
 
@@ -74,7 +73,7 @@ export default function App() {
 
       if (parsed === 'pear:updateApplied') {
         if (shouldReload.current) {
-          reload('Pear update applied')
+          reloadAppAsync('Pear update applied').catch(promptRestart)
           return
         }
 
